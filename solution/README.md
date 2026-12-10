@@ -8,14 +8,14 @@ Agentic Universe take-home · Assignment A (Data)
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)
 ![SQLite](https://img.shields.io/badge/storage-SQLite-003B57?logo=sqlite&logoColor=white)
-![Tests](https://img.shields.io/badge/tests-65%20passing-2ea44f)
+![Tests](https://img.shields.io/badge/tests-67%20passing-2ea44f)
 ![PII](https://img.shields.io/badge/PII-encrypted%20at%20rest-6f42c1)
 ![Reports](https://img.shields.io/badge/reports-aggregated%20in%20SQL-orange)
-![Large scale](https://img.shields.io/badge/large%20dataset-45%20s-blue)
+![Large scale](https://img.shields.io/badge/large%20dataset-85%20s-blue)
 
 </div>
 
-| 🧾 **2,057** lead rows → **1,892** leads | 📞 **8,745** event lines → ledger | ✅ **byte-identical** to an independent model on 4 seeds | ⚡ **633k events in 45 s** |
+| 🧾 **2,057** lead rows → **1,892** leads | 📞 **8,745** event lines → ledger | ✅ **byte-identical** to an independent model on 4 seeds | ⚡ **633k events in ~85 s** on a laptop |
 |:---:|:---:|:---:|:---:|
 
 > Design decisions, assumptions and failure modes are in [`../SUBMISSION.md`](../SUBMISSION.md).
@@ -25,7 +25,7 @@ Agentic Universe take-home · Assignment A (Data)
 ## ⚡ Quick start (from the repository root)
 
 ```bash
-python -m venv .venv && source .venv/bin/activate      # Python 3.11+
+python -m venv .venv && source .venv/bin/activate      # Python 3.11+ (Windows: .venv/Scripts/activate)
 pip install -r solution/requirements.txt
 
 python assignment-a-data/tools/generate_data.py --seed 42 --scale small --out data
@@ -33,7 +33,7 @@ python solution/pipeline.py ingest data/drop_1
 python solution/pipeline.py ingest data/drop_2
 python solution/pipeline.py report --out reports/
 
-pytest                                                   # 65 tests, ~5 s
+pytest                                                   # 67 tests, ~10 s
 ```
 
 | Command | What it does |

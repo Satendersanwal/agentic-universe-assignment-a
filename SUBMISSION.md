@@ -1,18 +1,17 @@
 # Submission
 
 > 📒 **Visual tour** (architecture, design decisions and examples): [`solution/README.md`](solution/README.md)
->
-> Screenshot PNGs are not included in this repository upload. The commands below reproduce the pipeline outputs.
 
 ## Candidate
 - **Name:** Satender Sanwal
 - **Assignment chosen:** A (Data): Interaction Ledger & Reporting Pipeline
-- **Time spent (honest estimate):** _TODO: fill in_
+- **Time spent (honest estimate):** a few hours. AI agents wrote the code, tests and docs from the brief
+  (details in [`AI_USAGE.md`](AI_USAGE.md)), so this isn't comparable to 6–8 hours of hand-coding.
 
 ## How to run
 ```bash
 # from a clean clone, Python 3.11+
-python -m venv .venv && source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate    # Windows: .venv\Scripts\activate
 pip install -r solution/requirements.txt          # repo requirements + cryptography
 
 python assignment-a-data/tools/generate_data.py --seed 42 --scale small --out data
@@ -20,7 +19,7 @@ python solution/pipeline.py ingest data/drop_1
 python solution/pipeline.py ingest data/drop_2      # or: ingest data  (all drops, in name order)
 python solution/pipeline.py report --out reports/
 
-pytest                                               # 65 tests, ~5 s
+pytest                                               # 67 tests, ~10 s
 
 python solution/pipeline.py reset                    # wipe the DB before ingesting a different seed
 ```
@@ -69,7 +68,7 @@ so re-running a drop changes nothing, not even the counters. At the record level
 `(workflow_id, batch_id, row_number)` make double inserts impossible anyway. Each file is processed in **one
 transaction together with its `ingested_files` row**, so a crash mid-file leaves no partial state and the next
 run redoes the file. Drop 2 never re-processes drop 1's files (stretch goal: truly incremental ingest).
-Reports are recomputed from the database each time, which takes about 7 s at the large scale; see the trade-off below.
+Reports are recomputed from the database each time, which takes about 9 s at the large scale; see the trade-off below.
 
 **Reports in SQL (stretch goal).** [`report.py`](solution/au_ledger/report.py) builds a chain of temp tables:
 `linked → call_lead → ev → effective → facts → lead_stats / lead_current → lead_view`. The five
@@ -97,6 +96,9 @@ are decrypting phones for masking, and formatting `connectivity_rate` to 4 decim
 | `rejections_by_reason` lists only reasons that occurred, sorted by key | The example in the spec looks illustrative; listing zero-count reasons would require guessing every reason | Always list `invalid_phone` and every `missing_required:*` |
 | `connectivity_rate` uses Python's `f"{x:.4f}"` | Matches the spec's example (`0.5625`) | Decimal half-up |
 | PII = fields flagged `"pii": true`, plus phones in events (stored only as hashes) | An event phone identifies a person just as much | Store event phones encrypted as well: unnecessary, since reports never need them |
+| A lead file that isn't valid UTF-8 is refused; a broken event **line** is counted as malformed | Guessing an encoding could silently corrupt names; one bad line shouldn't block a whole event file | Decode with replacement characters |
+| SQLite tuned for bulk loading: 256 MB cache, fewer WAL checkpoints, `synchronous = NORMAL` | Halves the large-scale run on a laptop. The cost (a power cut can lose the last file) is covered by idempotent re-ingest | Default settings: 164 s on the same laptop |
+| This repository is public | The brief asks for a private repo with reviewer access, but the application form asks for a publicly accessible link, and the reviewer handles in the brief are unfilled placeholders | A private repo; happy to switch and add reviewers |
 
 Sanity check: with `--seed 42`, the outputs reproduce the two example values printed in the
 assignment spec (`connectivity_rate` `0.5625` for `motor_renewal` on 2026-10-01, and
@@ -112,6 +114,8 @@ assignment spec (`connectivity_rate` `0.5625` for `motor_renewal` on 2026-10-01,
   impossible dates, currency prefixes, enum case and spacing.
 - **Dirty events:** truncated JSON, non-object JSON, missing `event_id`, duplicate ids within a file and across drops,
   missing or invalid phones, unknown workflows (orphans), overrides without a phone, unknown codes, three timestamp formats.
+- **Broken encoding:** an event line with invalid UTF-8 is counted as malformed; a lead file that isn't UTF-8 is
+  refused with a clear message and nothing from it is stored (tested).
 - **Events before their lead:** counted once the lead arrives (tested).
 - **Attempts to edit the ledger:** blocked by SQLite triggers (tested).
 - **PII:** no names or phone numbers in plaintext in the database file (tested by scanning the raw file bytes).
@@ -121,23 +125,25 @@ assignment spec (`connectivity_rate` `0.5625` for `motor_renewal` on 2026-10-01,
   (it would need re-encryption and re-indexing).
 - **A batch file renamed but otherwise identical** is treated as a new batch (its rows become merged duplicates).
 - **Concurrent `ingest` processes** on one DB are serialised by SQLite's write lock (`BEGIN IMMEDIATE`), but haven't been stress-tested.
-- **Reports are recomputed in full** on each `report` (~7 s at the large scale). That's fine at this size; see the production note below.
+- **Reports are recomputed in full** on each `report` (~9 s at the large scale). That's fine at this size; see the production note below.
 - **A lead row whose phone changes** can't happen: phone is the identity, so it would be a different lead.
 
 ## Testing
-`pytest` from the repo root runs 65 tests in about 5 s:
+`pytest` from the repo root runs 67 tests in about 10 s:
 - **Rules (`test_rules.py`):** header normalisation; every generator phone format plus invalid ones; all date formats including
   impossible dates; currency prefixes, commas, negatives and rounding; enums; IST handling of naive timestamps;
   rejection order (first failure in schema order); optional-field warnings; alias headers.
 - **Derived facts (`test_pipeline.py`, hand-built drops):** an override beats a later set; unknown codes are ignored and
   fall back; all four buckets, including terminal outranking telephony-failed; IST date boundaries (19:00Z = next day IST);
   the `last_call_at` format; an orphan event that resolves when its lead arrives in a later drop; malformed and duplicate
-  counters; merges keeping the first `batch_id`.
+  counters; merges keeping the first `batch_id`; broken UTF-8 in event and lead files.
 - **Whole-dataset properties:** incremental equals all at once, and re-runs are no-ops; a changed file is refused;
   no plaintext PII in the DB file; the ledger is append-only.
 - **Differential test:** [`tests/reference.py`](solution/tests/reference.py) is an independent, naive
   pure-Python model of the spec (dicts, no DB, no SQL). On seeds 1, 7, 42 and 2026, the pipeline's five files are
-  **byte-identical** to the model's. I also checked the large seed-42 dataset by hand: it's identical too.
+  **byte-identical** to the model's. A one-off script run also matched on ten more seeds (0, 3, 11, 99, 123, 555,
+  1000, 4242, 31337, 99999) and on the large seed-42 dataset. The model reuses the value normalisers and row
+  validation, so it cross-checks linking and aggregation; those shared rules rely on the unit tests.
 - **Not tested:** Postgres; concurrent writers; behaviour after key loss.
 
 ## Results
@@ -151,14 +157,17 @@ assignment spec (`connectivity_rate` `0.5625` for `motor_renewal` on 2026-10-01,
  "duplicate_events_dropped": 237, "orphan_events": 462, "unknown_disposition_events": 18}
 ```
 
-**Large, seed 42** (143,990 lead rows, 632,602 event lines), on a 2-vCPU cloud VM:
+**Large, seed 42** (143,990 lead rows, 632,602 event lines), on a Windows 11 laptop, Python 3.12:
 
 | Step | Time |
 |---|---|
-| `ingest drop_1` | 17.4 s |
-| `ingest drop_2` | 20.4 s |
-| `report` | 7.0 s |
-| **Total** | **45 s** (target < 2 min) |
+| `ingest drop_1` | ~27 s |
+| `ingest drop_2` | ~47 s |
+| `report` | ~9 s |
+| **Total** | **~85 s** (target < 2 min) |
+
+With SQLite's default settings the same laptop took 164 s, missing the target: most of the time went into random
+index inserts through a 2 MB page cache. A bigger cache and fewer WAL checkpoints roughly halved it.
 
 The DB is about 300 MB. A first version of the report step took over 2 minutes at this scale: SQLite was
 re-evaluating per-lead aggregate CTEs for every lead (quadratic). Materialising them into temp tables
