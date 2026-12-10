@@ -1,0 +1,3 @@
+# Everything needed to run and test the solution (includes the repo's requirements.txt).
+-r ../requirements.txt
+cryptography>=42      # Fernet encryption + HMAC keys for PII at rest

@@ -1,0 +1,3 @@
+# Local database and its encryption key: never commit these.
+var/
+*.key
