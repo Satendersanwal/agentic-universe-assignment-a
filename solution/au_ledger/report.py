@@ -126,7 +126,7 @@ SELECT workflow_id, external_ref, batch_id, pii, bucket, total_calls, connected_
        CASE WHEN last_call_epoch IS NULL THEN ''
             ELSE strftime('%Y-%m-%dT%H:%M:%S', last_call_epoch + {IST_OFFSET_S}, 'unixepoch') || '+05:30' END,
        COALESCE(current_disposition, ''), ever_success
-FROM lead_view ORDER BY workflow_id, external_ref
+FROM lead_view ORDER BY workflow_id, external_ref, lead_id
 """
 
 REJECTIONS = """

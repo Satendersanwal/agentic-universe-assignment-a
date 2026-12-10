@@ -88,7 +88,10 @@ def _ingest_file(conn, key, path, kind, drop_name, summary, work) -> None:
         summary.files_skipped.append(key)
         return
     with transaction(conn):
-        counters = work(conn) or {}
+        try:
+            counters = work(conn) or {}
+        except UnicodeDecodeError as exc:  # raised inside the transaction, so it rolls back
+            raise IngestError(f"{key} is not valid UTF-8: re-export it as UTF-8 and ingest again") from exc
         conn.execute(
             "INSERT INTO ingested_files (file_key, sha256, kind, drop_name, lines_total, malformed, duplicates) "
             "VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -158,8 +161,7 @@ def _ingest_events(conn: sqlite3.Connection, path: Path, key: str, vault: PiiVau
     appended to the ledger; orphan / unknown-disposition status is decided at report time."""
     counters = {"lines_total": 0, "malformed": 0, "duplicates": 0}
     rows = []
-    seen_in_file: set[str] = set()
-    with open(path, encoding="utf-8") as f:
+    with open(path, "rb") as f:  # bytes: a line with broken UTF-8 is one malformed line, not a crash
         for line_no, line in enumerate(f, start=1):
             if not line.strip():
                 continue
@@ -168,27 +170,26 @@ def _ingest_events(conn: sqlite3.Connection, path: Path, key: str, vault: PiiVau
             if event is None:
                 counters["malformed"] += 1
                 continue
-            event_id = event["event_id"]
-            if event_id in seen_in_file or conn.execute(
-                    "SELECT 1 FROM events WHERE event_id = ?", (event_id,)).fetchone():
-                counters["duplicates"] += 1
-                continue
-            seen_in_file.add(event_id)
             payload = event.get("payload") if isinstance(event.get("payload"), dict) else {}
             phone = normalize_phone(event["phone"]) if isinstance(event.get("phone"), str) else None
             code = payload.get("disposition_code")
             rows.append((
-                event_id, str(event.get("event_type", "")), _str_or_none(event.get("workflow_id")),
+                event["event_id"], str(event.get("event_type", "")), _str_or_none(event.get("workflow_id")),
                 _str_or_none(event.get("call_id")), event["_ts"].timestamp(),
                 vault.blind_index(phone) if phone else None,
                 str(code) if code is not None else None,
                 json.dumps(payload, ensure_ascii=False, sort_keys=True), key, line_no,
             ))
-    conn.executemany("INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+    # The primary key does the dedupe: the first occurrence of an event_id is inserted; every later
+    # one (same file, another file or an earlier drop) is ignored, and counted as a duplicate.
+    before = conn.total_changes
+    conn.executemany(
+        "INSERT INTO events VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (event_id) DO NOTHING", rows)
+    counters["duplicates"] = len(rows) - (conn.total_changes - before)
     return counters
 
 
-def _parse_event(line: str) -> dict | None:
+def _parse_event(line: bytes) -> dict | None:
     """Malformed = not valid JSON, not an object, no event_id, or (our call) no usable
     occurred_at: an event we can't place in time can't be reported on."""
     try:

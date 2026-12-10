@@ -137,6 +137,30 @@ def test_duplicates_malformed_and_merge(tmp_path):
     assert r["files"]["rejections.csv"] == "workflow_id,batch_id,row_number,reason\nmotor_renewal,batch_001,2,invalid_phone\n"
 
 
+def test_broken_utf8_event_line_is_malformed_not_a_crash(tmp_path):
+    drop = make_drop(tmp_path, "d1", {"batch_001": HEADER + "A,9876543210,R1\n"}, [])
+    good = json.dumps(ev("call.initiated", "c1", "2026-10-01 10:00:00")).encode()
+    broken = b'{"event_id": "\xff\xfe"}'
+    (drop / "events" / "events_d1.jsonl").write_bytes(b"\r\n".join([broken, good, good]) + b"\r\n")
+    db = tmp_path / "x.db"
+    assert run(db, "ingest", str(drop)) == 0
+    r = report(tmp_path, db)
+    q = r["quality"]
+    assert (q["events_total"], q["malformed_events"], q["duplicate_events_dropped"]) == (3, 1, 1)
+    assert r["lead"][0]["total_calls"] == "1"
+
+
+def test_non_utf8_lead_file_is_refused_and_leaves_nothing_behind(tmp_path):
+    drop = make_drop(tmp_path, "d1", {"batch_001": HEADER})
+    windows_1252 = HEADER.encode() + b"A,9876543210,R1\nJos\xe9,9876543211,R2\n"
+    (drop / "leads" / "motor_renewal" / "batch_001.csv").write_bytes(windows_1252)
+    db = tmp_path / "x.db"
+    assert run(db, "ingest", str(drop)) == 1
+    conn = sqlite3.connect(db)
+    assert conn.execute("SELECT COUNT(*) FROM leads").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM ingested_files").fetchone()[0] == 0
+
+
 # ---------------------------------------------------------------- whole-dataset properties
 @pytest.mark.parametrize("seed", [1, 7, 42, 2026])
 def test_matches_independent_reference_model(tmp_path, seed_data, seed):

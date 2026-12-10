@@ -95,6 +95,12 @@ def connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(path, isolation_level=None)  # we manage transactions explicitly
     conn.execute("PRAGMA journal_mode = WAL")
     conn.execute("PRAGMA foreign_keys = ON")
+    # Bulk-load tuning. At the large scale (~300 MB) the time goes into random index inserts,
+    # and SQLite's defaults (2 MB cache, checkpoint every 4 MB) roughly double it on a laptop.
+    conn.execute("PRAGMA cache_size = -262144")        # 256 MB page cache
+    conn.execute("PRAGMA wal_autocheckpoint = 16000")  # checkpoint about every 64 MB
+    conn.execute("PRAGMA synchronous = NORMAL")        # a power cut can lose the last file, which is then re-ingested
+    conn.execute("PRAGMA temp_store = MEMORY")         # report temp tables stay in RAM
     conn.executescript(DDL)
     return conn
 
